@@ -1,13 +1,14 @@
 # Channel Charting Benchmark
 
-本仓库用于在统一 DICHASUS rev1 协议下复现导师 Benchmark 方法、完成公平评价，并在基线稳定后研究`本文方法`。
+本仓库用于在统一 DICHASUS rev2 协议下复现导师 Benchmark 方法、完成公平评价，并在基线稳定后研究`本文方法`。
 
 ## 当前数据
 
-- 原始数据：DICHASUS cf02、cf03、cf04，rev1 / old / DaRUS version 2.0。
-- 默认本地目录：`D:\Download\dichasus`。
-- 预处理入口：`preprocess_adp_old_shard.py`。
-- 拼接和抽样：cf02→cf03→cf04，全局四取一，`N=20,997`。
+- 原始数据：DICHASUS cf02、cf03、cf04，rev2 / DaRUS version 3.0。
+- rev2预处理入口：`preprocess_dichasus_rev2.py`。
+- 官方处理包含全局STO相位斜率补偿和REFTX天线级offset补偿。
+- 预处理输出cf02→cf03→cf04全量83,403点，不创建同轨迹Train/Test划分。
+- 同时保存`table3_indices.npy`：从拼接流取索引0、4、8……，得到表3使用的20,851点；这些点整体用于方法输入和离线评价。
 
 ## 代码入口
 
@@ -20,6 +21,6 @@
 
 ## 当前任务
 
-先完成代码整理并推送 GitHub；随后按 `docs/research/research_state.md`指向的执行文档开展实验。
+当前先在另一台电脑运行rev2低内存预处理；随后按 `docs/research/research_state.md`进入`完整测地损失`复现。
 
 原始数据、checkpoint、TensorBoard 日志和大型缓存不进入 Git。

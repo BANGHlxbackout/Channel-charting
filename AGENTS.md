@@ -1,85 +1,65 @@
 # Research Agent Rules
 
-## 1. 当前目标与来源顺序
+## 1. 当前主线
 
-- 当前主线只有两项：在导师 Benchmark 上提高分数；在最强可复现方法上提出并验证`本文方法`。
-- 数据统一采用 DICHASUS cf02–04 的 rev1 / old / DaRUS version 2.0。
-- 当前细节依次读取：
-  1. `docs/research/Research_Context.md`
-  2. `docs/research/research_state.md`
-  3. state 链接的 active task
-  4. 对应论文、作者代码和真实结果
-  5. `experiment_log.md`、`experiment_registry.md`仅用于核对历史事实
-- 用户最新指令优先。旧 task、旧 idea、archive、旧 README、聊天摘要和历史 next step 不自动生效。
-- Benchmark 表是工作清单，但可能有错漏；实际使用某项数据、协议或公开分数时核对原文和代码，发现不一致立即报告。
+- 统一使用DICHASUS cf02–04 rev2复现导师表3方法。
+- 表3方法必须在同一数据版本、同一节点和同一评价协议下运行。
+- 首先复现`完整测地损失`并核对论文MAE `0.330 m`；随后处理其他方法；最后研究`本文方法`。
+- rev1历史结果仅作旧版参考，不参与rev2直接排名。
 
-## 2. 固定 Benchmark 协议
+读取顺序：`Research_Context.md` → `research_state.md` → active task → 论文/作者代码/真实结果。旧任务和旧研究路线不自动生效。
 
-- 原始数据：`D:\Download\dichasus`。
-- 拼接顺序：cf02→cf03→cf04；全局四取一；`N=20,997`。
-- 原图指标：KS、CT、TW；采用导师协议。对每个 seed，使用 `np.random.default_rng(seed).integers(0, N, size=N//10, dtype=np.int64)`有放回抽取评价节点，CT/TW 使用 104 近邻。同一 seed 下所有方法必须共用同一个 `metric_subset_seed<seed>.npy`。
-- 仿射距离：在相同全部节点上分别拟合和评价，输出 Mean、DRMS、Median、P90、P95、Max，单位米。
-- 使用 `common_metrics.chart_metrics`、`common_metrics.localization_error_summary`和`run_adp_siamese.plot_chart`，不得另写近似版本。
-- GT 只用于离线评价、仿射对齐和绘图，禁止进入输入、采样、图、权重、loss、target、checkpoint 选择或推理规则。
-- 当前 Benchmark 不是 Full/NLoS × Train/Test 任务。历史协议不得阻塞或混入当前排名。
-- 先用 seed10 跑通全部当前方法的代码、指标、训练稳定性和图谱质量验收；通过后再使用统一的多 seed 列表补充所有方法。每个 seed 内训练随机种子、方法采样种子和评价索引种子统一为该 seed；不同方法不得使用不同 seed 列表。单次结果不得冒充多 seed/20 次均值。
+## 2. rev2数据协议
 
-## 3. 方法、论文与代码对应关系
+- rev2原因：官方按时间排序并修复rev1少量CSI随机坏点；`完整测地损失`论文也使用rev2。
+- 官方rev2处理：频域fftshift → 全局STO相位斜率补偿 → REFTX CPO/STO补偿 → 阵列重排 → IFFT → taps 507:520。
+- 主实验不采用同轨迹`%4==0/%4==2`作为Train/Test。
+- 官网记录数为cf02 18,602、cf03 22,643、cf04 42,158，共83,403点。
+- 表3节点按作者代码从拼接流取索引0、4、8……，得到20,851点；这只是统一节点选择，不创建`shard(4,2)`测试集。
+- 同一20,851点用于方法输入和离线评价。
+- 仿射对齐和距离指标在这20,851点上拟合并评价；KS、CT、TW也使用同一20,851点，不再随机抽取1/10评价子集。CT/TW近邻数按导师表3固定为104。
+- GT只用于仿射对齐、距离指标、KS/CT/TW和绘图，禁止进入训练输入、采样、loss或模型选择。
+- 每个方法先完成seed10；稳定后所有正式方法使用同一20个随机种子并取均值。
+- 轨迹留出泛化实验后续单独增加，不混入表3主排名。
 
-对外名称必须使用下表，不得自行改名。
+## 3. 方法、论文与代码
 
-正式文档和汇报中的方法名称、实验名称与技术结论必须来自导师表格、论文原文或作者代码。仅使用明确的标准术语，例如随机种子、有放回抽样、近邻数、原始图谱、仿射对齐图谱、完整指标、训练稳定性、消融实验和多随机种子实验。不得创造新的方法简称、方法家族名称或含义不明确的评价表达。`阶段一`等编号和脚本文件名只用于工程索引，不是方法名称。
-
-| Benchmark 方法 | 对应论文 | 代码与本地位置 | 当前状态 |
+| Benchmark方法 | 对应论文 | 代码位置 | 当前状态 |
 |---|---|---|---|
-| `ADP孪生图谱` | Stephan, Euchner, ten Brink, *Angle-Delay Profile-Based and Timestamp-Aided Dissimilarity Metrics for Channel Charting*, IEEE TCOM 2024 | `run_adp_fused.py`、`run_adp_siamese.py`；seed10 source `results/benchmark_rev1/seed10/adp_siamese/source/` | seed10 已完成；阶段一只复算指标，未来多随机种子是否补跑由阶段五统一决定 |
-| `完整测地损失` | Euchner, Stephan, ten Brink, *Uncertainty-Aware Dimensionality Reduction for Channel Charting with Geodesic Loss*, Asilomar 2024 | 本地已跑通代码快照 `methods/geodesic_uncertainty_loss/` | rev1 Notebook 跑过一次，但正式产物和质量验收未完成 |
-| `仅测地损失` | 同上，论文消融 | 作者仓库 `ablation-study` 分支 | 未完成；必须先核对 loss 开关 |
-| `测地＋加速度` | 同上，论文消融 | 作者仓库 `ablation-study` 分支 | 未完成；必须先核对 loss 开关 |
-| `测地＋不确定性` | 同上，论文消融 | 作者仓库 `ablation-study` 分支 | 未完成；必须先核对 loss 开关 |
-| `ChronoChart` | Foroushani et al., *ChronoChart: Setup-Agnostic Channel Charting for Label-Free Indoor Localization*, IPIN 2026 | 本地已跑通代码快照 `methods/chronochart/`；seed10 source `results/benchmark_rev1/seed10/chronochart/source/` | seed10 已完成；阶段一只复算指标，未来多随机种子是否补跑由阶段五统一决定 |
-| `N2D-CC` | Agostini et al., *Not-Too-Deep Channel Charting (N2D-CC)*, WCNC 2022 | 未找到论文专用仓库；仅有通用 `rymc/n2d`、`josephsdavid/N2D` | 原论文用 QuaDRiGa；后续需适配 rev1 |
-| `即时三元组图谱` | Yassine et al., *Leveraging Triplet Loss and Nonlinear Dimensionality Reduction for On-the-Fly Channel Charting*, SPAWC 2022 | 未找到论文专用完整仓库；需基于 DeepMIMO 与论文实现 | 原论文用 DeepMIMO O1；当前未实现 |
-| `核心记忆流式图谱` | Taner et al., *Channel Charting for Streaming CSI Data*, Asilomar 2023 | 官方仓库 `IIP-Group/ChannelCharting_StreamingCSI` | 有官方实现；原代码使用 DICHASUS cf02/cf03，后续适配当前 Benchmark |
-| `双记忆流式图谱` | Vindas, Guillaud, *Dynamic Channel Charting: Integrating Online Sample Selection with Continual Learning for Streaming CSI Data*, ICC 2025 | 未找到公开代码；论文材料在 HAL/Zenodo | 后续需基于论文实现，可参考核心记忆代码结构 |
-| `本文方法` | 本项目后续创新 | 尚未确定 | 必须在基线排名稳定后设计 |
+| `ADP孪生图谱` | Stephan, Euchner, ten Brink, *Angle-Delay Profile-Based and Timestamp-Aided Dissimilarity Metrics for Channel Charting*, IEEE TCOM 2024 | `run_adp_fused.py`、`run_adp_siamese.py` | rev1 seed10已保存；rev2待重跑 |
+| `完整测地损失` | Euchner, Stephan, ten Brink, *Uncertainty-Aware Dimensionality Reduction for Channel Charting with Geodesic Loss*, Asilomar 2024 | `methods/geodesic_uncertainty_loss/` | 本地rev1初步跑通；rev2为首个复现方法 |
+| `仅测地损失` | 同上，论文消融 | 同上，作者`ablation-study`配置 | 待rev2消融 |
+| `测地＋加速度` | 同上，论文消融 | 同上，作者`ablation-study`配置 | 待rev2消融 |
+| `测地＋不确定性` | 同上，论文消融 | 同上，作者`ablation-study`配置 | 待rev2消融 |
+| `ChronoChart` | Foroushani et al., *ChronoChart: Setup-Agnostic Channel Charting for Label-Free Indoor Localization*, IPIN 2026 | `methods/chronochart/` | rev1 seed10已保存；rev2待重跑 |
+| `N2D-CC` | Agostini et al., *Not-Too-Deep Channel Charting (N2D-CC)*, WCNC 2022 | 尚无论文专用本地实现 | 待适配rev2 |
+| `即时三元组图谱` | Yassine et al., *Leveraging Triplet Loss and Nonlinear Dimensionality Reduction for On-the-Fly Channel Charting*, SPAWC 2022 | 尚无论文专用本地实现 | 待适配rev2 |
+| `核心记忆流式图谱` | Taner et al., *Channel Charting for Streaming CSI Data*, Asilomar 2023 | 后续导入官方代码 | 待适配rev2 |
+| `双记忆流式图谱` | Vindas, Guillaud, *Dynamic Channel Charting: Integrating Online Sample Selection with Continual Learning for Streaming CSI Data*, ICC 2025 | 后续按论文实现 | 待适配rev2 |
+| `本文方法` | 本项目后续创新 | 尚未确定 | 基线完成后立项 |
 
-### Triplet 防混淆
+本机Ferrand Triplet不是`即时三元组图谱`，不得混用名称或结果。
 
-- 本机 Ferrand 等人的 *Triplet-Based Wireless Channel Charting: Architecture and Experiments*及 `methods/adp_train_test_snlos/run_triplet.py`是表外资产。
-- 它不是`即时三元组图谱`，不得以该名称进入 Benchmark。
+## 4. 当前任务
 
-## 4. 已完成与当前任务
+- 总任务：`docs/tasks/Benchmark_rev2_total_2026-12-01.md`。
+- active task：`docs/tasks/Benchmark_rev2_preprocessing_2026-12-01.md`。
+- 当前只实现并验证rev2低内存预处理及表3索引，不训练方法、不生成排名。
+- rev1已有结果保存在`results/benchmark_rev1/`并由SOURCE文件明确标记旧版。
 
-- 已完成项不会因新会话或上下文压缩而无理由重跑。
-- 阶段一中`ADP孪生图谱`和`ChronoChart`只做 seed10 统一指标复算，不重新训练或覆盖原结果；这不替代未来阶段五的统一多随机种子计划。
-- 总任务：`docs/tasks/Benchmark_rev1_geodesic_completion_2026-11-30.md`，保存阶段一至阶段五的完整任务，不直接执行。
-- 当前 active task：`docs/tasks/Benchmark_rev1_P0_protocol_and_saved_embedding_revaluation_2026-11-30.md`。
-- 阶段零代码整理已完成并push到GitHub。当前阶段一只复算两份保存结果的seed10指标和图谱，不训练、不比较排名。
-- `N2D-CC`、`即时三元组图谱`、`核心记忆流式图谱`、`双记忆流式图谱`和`本文方法`不在当前任务范围。
-- 多随机种子/20次重复实验记录为 `TODO-BENCH-MULTISEED-001`，不属于当前阶段一；后续启动时所有正式排名方法必须使用同一随机种子列表并逐随机种子共用评价索引。
+## 5. 代码与结果规则
 
-## 5. 质量与交付
+- rev2预处理入口：`preprocess_dichasus_rev2.py`。
+- rev1旧预处理代码保留作参考，不作为当前主入口。
+- 公共指标：`common_metrics.py`；统一绘图：`run_adp_siamese.plot_chart`。
+- 新方法代码放`methods/<method>/`，结果放`results/<experiment>/`。
+- 不覆盖基线，不删除负结果，不手工抄写指标。
+- 正式结果保存完整指标、embedding、图谱、配置、日志和可用checkpoint。
+- 完整指标字段为`method, ct, tw, ks, mean_m, drms_m, median_m, p90_m, p95_m, max_m, source_json`。
 
-- 产物齐全不等于复现合格。每个方法同时检查：论文指标差距、raw/affine 图谱形状、训练稳定性和消融趋势。
-- 论文与当前 rev1 协议不一致时标 `reference_only`，报告差距但不硬排名；无法由协议解释的明显差距先停止后续运行。
-- 正式结果至少保存：`result.json`、含 indices/positions/embedding 的 `embedding.npz`、配置、日志、raw/affine 图、训练时间/显存及真实 checkpoint（若训练产生）。
-- 完整指标字段固定为：`method, ct, tw, ks, mean_m, drms_m, median_m, p90_m, p95_m, max_m, source_json`。
-- 完成前实际查看图片，并核对 JSON、CSV、Markdown、图标题和来源一致。
+## 6. 质量与Git
 
-## 6. 代码与记录
-
-- 一次只执行 active task 中的一个有界问题；维护 task 内唯一恢复检查点。
-- 优先复用现有入口；新增代码放 `methods/<method>/`，诊断放 `diagnostics/<question>/`，结果放 `results/<experiment>/`。
-- 不覆盖 baseline，不删除负结果，不移动历史资产，不清理无关文件，不修改当前任务之外的代码。
-- 完成实验后更新 `docs/research/experiment_log.md`；需保留结果登记到 `experiment_registry.md`；当前事实同步到 `research_state.md`。
-- 当前主工作区很脏。提交时只包含任务范围文件；原始数据、大型矩阵、缓存、外部仓库副本和无关修改不得 commit/push。
-- 未经用户指定远程，不 push；不直接推主分支。
-
-## 7. 对话汇报
-
-- 开始前：报告目标、实际修改文件、协议预检、资源估计、分支和工作区隔离方式。
-- 运行后：报告完整 CT/TW/KS、Mean/P95、论文差距、图谱观察、训练稳定性和来源路径。
-- 发现表格、论文、作者代码或本地实现不一致时立即报告。
-- 晚间总结：完成阶段、配置和次数、完整指标、提升/退化、图谱、代码或方法设计、问题、产物和下一动作。
-- 次日计划：当天唯一主目标、方法/对照/种子/预算、修改文件、产物、成功/失败判据和停止条件。
+- 运行成功不等于质量通过；必须核对论文指标、图谱结构、训练稳定性和消融趋势。
+- 每个任务完成后测试、commit并push到`github/codex/benchmark-rev2`，报告commit SHA。
+- 原始TFRecord、数据缓存、大型checkpoint和临时日志不进入Git。
+- 当前worktree：`D:\channel-charting-benchmark`。
