@@ -1,3 +1,6 @@
+import gc
+import os
+import tempfile
 import matplotlib.pyplot as plt
 import multiprocessing as mp
 import scipy.sparse.csgraph
@@ -10,6 +13,8 @@ import threading
 import sklearn
 import keras
 import queue
+
+from DissimilarityMetrics import resolve_memory_profile
 
 def find_shortest_paths(pairwise_dissimilarity_matrix, target_nodes = None, n_neighbors = 20, max_processes = 10):
     nbrs_alg = sklearn.neighbors.NearestNeighbors(n_neighbors = n_neighbors, metric="precomputed", n_jobs = -1)
@@ -110,27 +115,40 @@ def find_path_with_most_hops(predecessor_matrix):
 
     return most_hops
 
-def contract_path(predecessors, dissimilarity_choices, metric_to_contract):
-    contractable = np.full(predecessors.shape, True)
-    
-    while contractable.sum() > 0:
-        # Get choice of dissimilarity metric from current node to predecessor
-        # and from predecessor to predecessor of predecessor.
-        current_choice = dissimilarity_choices
-        predecessors_choice = np.take_along_axis(dissimilarity_choices, predecessors, 1)
-    
-        # Check which path sections are contractable and perform contraction
-        predecessors_of_predecessors = np.take_along_axis(predecessors, predecessors, 1)
-        contractable = np.logical_and(current_choice == metric_to_contract, predecessors_choice == metric_to_contract)
-        contractable = np.logical_and(contractable, predecessors != -1)
-        contractable = np.logical_and(contractable, predecessors_of_predecessors != -1)
+def contract_path(predecessors, dissimilarity_choices, metric_to_contract, chunk_rows=1024):
+    total_rows = predecessors.shape[0]
+    while True:
+        total_contracted = 0
+        for r0 in range(0, total_rows, chunk_rows):
+            r1 = min(r0 + chunk_rows, total_rows)
+            pred_chunk = np.asarray(predecessors[r0:r1])
+            choice_chunk = np.asarray(dissimilarity_choices[r0:r1])
+            predecessors_choice = np.take_along_axis(choice_chunk, pred_chunk, 1)
+            predecessors_of_predecessors = np.take_along_axis(pred_chunk, pred_chunk, 1)
 
-        print(f"{contractable.sum()} path sections remain to be contracted")
-        predecessors[contractable] = predecessors_of_predecessors[contractable]
+            contractable = (
+                (choice_chunk == metric_to_contract)
+                & (predecessors_choice == metric_to_contract)
+                & (pred_chunk != -1)
+                & (predecessors_of_predecessors != -1)
+            )
+            count = int(contractable.sum())
+            if count > 0:
+                pred_chunk[contractable] = predecessors_of_predecessors[contractable]
+                predecessors[r0:r1] = pred_chunk
+                total_contracted += count
+
+        print(f"{total_contracted} path sections remain to be contracted")
+        if total_contracted == 0:
+            break
+    if hasattr(predecessors, "flush"):
+        predecessors.flush()
     
 class GaussianDissimilarityModel:
-    def __init__(self, metrics, enable_path_contraction = True):
+    def __init__(self, metrics, enable_path_contraction = True, memory_mode = "auto"):
         self.metrics = metrics
+        self.memory_mode = memory_mode
+        self._tmpdir = None
 
         self.datapoint_count = metrics[0].get_datapoint_count()
         for metric in metrics[1:]:
@@ -141,27 +159,90 @@ class GaussianDissimilarityModel:
     def generate_short_paths(self, total_path_count = 40000, realization_count = 8, variance_scale = 0.1):
         assert(total_path_count % realization_count == 0)
         paths_per_realization = total_path_count // realization_count
+        profile = resolve_memory_profile(
+            self.memory_mode,
+            datapoint_count=self.datapoint_count,
+            total_path_count=total_path_count,
+        )
+        work_dtype = profile["matrix_dtype"]
+        print(
+            f"[memory] GaussianDissimilarityModel: mode={profile['resolved_mode']} "
+            f"(requested={profile['requested_mode']}, avail_ram={profile['available_ram_gb']} GiB, "
+            f"est_full={profile['estimated_full_ram_gb']} GiB, dtype={np.dtype(work_dtype).name}, "
+            f"memmap={profile['use_memmap']})",
+            flush=True,
+        )
 
-        self.predecessor_matrix = np.zeros((total_path_count, self.datapoint_count), dtype = np.int32)
         self.target_nodes = np.random.randint(self.datapoint_count, size = total_path_count)
-        self.dissimilarity_matrix_choices = np.zeros((total_path_count, self.datapoint_count), dtype = np.int8)
+        if profile["use_memmap"]:
+            if self._tmpdir is not None:
+                self._tmpdir.cleanup()
+            self._tmpdir = tempfile.TemporaryDirectory(prefix="gdm_")
+            self.predecessor_matrix = np.memmap(
+                os.path.join(self._tmpdir.name, "predecessor_matrix.dat"),
+                dtype=np.int32,
+                mode="w+",
+                shape=(total_path_count, self.datapoint_count),
+            )
+            self.dissimilarity_matrix_choices = np.memmap(
+                os.path.join(self._tmpdir.name, "dissim_choices.dat"),
+                dtype=np.int8,
+                mode="w+",
+                shape=(total_path_count, self.datapoint_count),
+            )
+        else:
+            self._tmpdir = None
+            self.predecessor_matrix = np.zeros((total_path_count, self.datapoint_count), dtype = np.int32)
+            self.dissimilarity_matrix_choices = np.zeros((total_path_count, self.datapoint_count), dtype = np.int8)
+
+        n = self.datapoint_count
+        col_arange = np.arange(n)[np.newaxis, :]
+        block_size = 1024
 
         # Does not return anything, but does the processing...
         # Rounds determines how many times realizations should be drawn randomly
         for realization_index in tqdm(range(realization_count)):
             first_path_index = realization_index * paths_per_realization
             last_path_index = (realization_index + 1) * paths_per_realization
-            
-            print("Generating dissimilarity realizations...")
-            dissimilarity_metrics_count = len(self.metrics)
-            realizations = np.zeros((self.datapoint_count, self.datapoint_count, dissimilarity_metrics_count))
-            for i, metric in enumerate(tqdm(self.metrics)):
-                metric.get_realization(realizations[:,:,i], variance_scale)
 
-            # For every datapoint pair, select smallest dissimilarity realization
-            print("Choosing smallest dissimilarity realization pair-wise...")
-            dissimilarity_matrix_choice = np.argmin(realizations, axis = -1, keepdims = True)
-            pairwise_dissimilarity_matrix = np.take_along_axis(realizations, dissimilarity_matrix_choice, axis = -1)[:,:,0]
+            print("Generating dissimilarity realizations...")
+            # Allocate one work matrix in RAM for fast nearest-neighbor graph construction,
+            # and stream pairwise min/argmin across metrics instead of holding (N, N, M) in RAM.
+            pairwise_dissimilarity_matrix = np.empty((n, n), dtype = work_dtype)
+            self.metrics[0].get_realization(pairwise_dissimilarity_matrix, variance_scale)
+
+            choice_path = None
+            scratch_path = None
+            if len(self.metrics) == 1:
+                dissimilarity_matrix_choice = None
+            else:
+                if profile["use_memmap"]:
+                    choice_path = os.path.join(self._tmpdir.name, f"choice_r{realization_index}.dat")
+                    scratch_path = os.path.join(self._tmpdir.name, f"scratch_r{realization_index}.dat")
+                    dissimilarity_matrix_choice = np.memmap(choice_path, dtype=np.int8, mode="w+", shape=(n, n))
+                    scratch = np.memmap(scratch_path, dtype=work_dtype, mode="w+", shape=(n, n))
+                else:
+                    dissimilarity_matrix_choice = np.zeros((n, n), dtype=np.int8)
+                    scratch = np.empty((n, n), dtype=work_dtype)
+
+                dissimilarity_matrix_choice.fill(0)
+                print("Choosing smallest dissimilarity realization pair-wise...")
+                for i, metric in enumerate(tqdm(self.metrics[1:]), start=1):
+                    metric.get_realization(scratch, variance_scale)
+                    for start in range(0, n, block_size):
+                        stop = min(start + block_size, n)
+                        p_blk = pairwise_dissimilarity_matrix[start:stop]
+                        s_blk = scratch[start:stop]
+                        better = s_blk < p_blk
+                        if np.any(better):
+                            p_blk[better] = s_blk[better]
+                            c_blk = dissimilarity_matrix_choice[start:stop]
+                            c_blk[better] = i
+                if hasattr(dissimilarity_matrix_choice, "flush"):
+                    dissimilarity_matrix_choice.flush()
+                del scratch
+                if scratch_path and os.path.exists(scratch_path):
+                    os.remove(scratch_path)
 
             # Run shortest path algorithm
             # dissimilarity_matrix_choices stores which type of dissimilarity (velocity model, adp model, ...) was used to go from datapoint x along
@@ -171,15 +252,29 @@ class GaussianDissimilarityModel:
             print("Running shortest path algorithm...")
             current_target_nodes = self.target_nodes[first_path_index:last_path_index]
             predecessors = find_shortest_paths(pairwise_dissimilarity_matrix, current_target_nodes)
+            del pairwise_dissimilarity_matrix
 
-            assert(np.all(np.sum(np.where(predecessors == -1, 1, 0), axis = 1) == 1))
+            assert(np.all(np.sum(predecessors == -1, axis = 1) == 1))
 
             self.predecessor_matrix[first_path_index:last_path_index] = predecessors
-            self.dissimilarity_matrix_choices[first_path_index:last_path_index] = dissimilarity_matrix_choice[np.arange(self.datapoint_count)[np.newaxis,:], predecessors][...,0]
+            if dissimilarity_matrix_choice is None:
+                self.dissimilarity_matrix_choices[first_path_index:last_path_index] = 0
+            else:
+                chunk_rows = 512
+                for r0 in range(0, predecessors.shape[0], chunk_rows):
+                    r1 = min(r0 + chunk_rows, predecessors.shape[0])
+                    self.dissimilarity_matrix_choices[first_path_index + r0 : first_path_index + r1] = (
+                        dissimilarity_matrix_choice[col_arange, predecessors[r0:r1]]
+                    )
+                del dissimilarity_matrix_choice
+                if choice_path and os.path.exists(choice_path):
+                    os.remove(choice_path)
 
-            del pairwise_dissimilarity_matrix
-            del dissimilarity_matrix_choice
-            del realizations
+            del predecessors
+            if hasattr(self.predecessor_matrix, "flush"):
+                self.predecessor_matrix.flush()
+                self.dissimilarity_matrix_choices.flush()
+            gc.collect()
 
         # Optional step for faster training: Contract predecessor matrix
         # Some dissimilarity metrics may be "contractable", which means that path A->B->C and path A->C have the same
@@ -234,8 +329,8 @@ class GaussianDissimilarityModel:
         dissim_choice = np.take_along_axis(self.dissimilarity_matrix_choices[path_target_indices], paths[:,:-1], 1)
         
         # Assume that p(d) from different models are entirely uncorrelated
-        total_dissimilarity_means = np.zeros(len(paths))
-        total_dissimilarity_variances = np.zeros(len(paths))
+        total_dissimilarity_means = np.zeros(len(paths), dtype=np.float64)
+        total_dissimilarity_variances = np.zeros(len(paths), dtype=np.float64)
 
         for metric_type, metric in enumerate(self.metrics):
             means, variances = metric.mean_variance_along_path(paths, dissim_choice == metric_type)
@@ -304,7 +399,7 @@ class FeatureEngineeringLayer(keras.layers.Layer):
 class ChannelChartingLoss(keras.losses.Loss):
     def __init__(self, timestamps, acceleration_mean = 0.0, acceleration_variance = 1.7, acceleration_weight = 0.01, name="CCLoss"):
         super().__init__(name=name)
-        self.timestamps = tf.constant(timestamps)
+        self.timestamps = tf.constant(timestamps, dtype=tf.float32)
 
         # Currently, only zero-mean acceleration models are supported
         assert(acceleration_mean == 0.0)
@@ -369,7 +464,7 @@ class ChannelChartingLoss(keras.losses.Loss):
         return geodesic_loss + self.acceleration_weight * acceleration_loss
 
 class ChannelChart:
-    def __init__(self, GDM, csi_time_domain, timestamps, min_batch_size = 1500, max_batch_size = 4000, learning_rate_initial = 1e-2, learning_rate_final = 1e-4, max_hoplength = 10.0, min_hoplength = 0.25, randomize_pathhops = False, training_batches = 2000, plot_callback = None, acceleration_mean = 0.8, acceleration_variance = 1.7, acceleration_weight = 0.01, max_pathhops = 100):
+    def __init__(self, GDM, csi_time_domain, timestamps, min_batch_size = 1500, max_batch_size = 4000, learning_rate_initial = 1e-2, learning_rate_final = 1e-4, max_hoplength = 10.0, min_hoplength = 0.25, randomize_pathhops = False, training_batches = 2000, plot_callback = None, acceleration_mean = 0.8, acceleration_variance = 1.7, acceleration_weight = 0.01, max_pathhops = 100, memory_mode = "auto"):
         # Build forward charting function
         fcf_input = keras.Input(shape=csi_time_domain.shape[1:] + (2,), name="input", dtype = tf.float32)
         fcf_output = FeatureEngineeringLayer()(fcf_input)
@@ -395,75 +490,127 @@ class ChannelChart:
         output = self.fcf(csi_layer)
         training_model = tf.keras.models.Model(training_input, output, name = "TrainingModel")
 
-        def batch_generator_worker(todo_queue, output_queue):
-            while True:
-                batch_count = todo_queue.get()
+        effective_max_pathhops = max(1, min(int(max_pathhops), int(GDM.get_longest_shortest_path())))
 
-                if batch_count == -1:
-                    output_queue.put((-1, None))
-                    break
-        
-                # Determine current batch size
-                batch_size = int(np.round(batch_count / training_batches * (max_batch_size - min_batch_size) + min_batch_size))
+        def build_y_true_batch(batch_count):
+            # Determine current batch size
+            batch_size = int(np.round(batch_count / training_batches * (max_batch_size - min_batch_size) + min_batch_size))
 
-                # Round batch size to nearest steps of 200 to prevent re-tracing compute graph too often
-                batch_size = int(np.round(batch_size / 200) * 200)
-                
-                # Determine number of hops for current subsampling ratio
-                pathhops_length_limit = (batch_count / training_batches)**0.15 * (min_hoplength - max_hoplength) + max_hoplength
-                if randomize_pathhops:
-                    pathhops_maxlength = np.random.uniform(pathhops_length_limit, max_hoplength, size = batch_size)
-                else:
-                    pathhops_maxlength = np.ones(batch_size, dtype = np.float32) * pathhops_length_limit
+            # Round batch size to nearest steps of 200 to prevent re-tracing compute graph too often
+            batch_size = max(200, int(np.round(batch_size / 200) * 200))
 
-                # Generate random short paths and assemble y_true, consisting of batch_size paths, each made up of
-                # * number of path hops
-                # * mean value of dissimilarity random variable
-                # * variance of  dissimilarity random variable
-                # * datapoint indices along path; ends with repeating last index if too few hops
-                paths, path_hops, total_dissimilarity_means, total_dissimilarity_variances = GDM.get_random_short_paths(batch_size, pathhops_maxlength)
-                paths = paths[:,:max_pathhops + 1]
-                path_hops = np.minimum(path_hops, max_pathhops)
-                y_true = np.hstack([path_hops[:,np.newaxis], total_dissimilarity_means[:,np.newaxis], total_dissimilarity_variances[:,np.newaxis], paths])
+            # Determine number of hops for current subsampling ratio
+            pathhops_length_limit = (batch_count / training_batches)**0.15 * (min_hoplength - max_hoplength) + max_hoplength
+            if randomize_pathhops:
+                pathhops_maxlength = np.random.uniform(pathhops_length_limit, max_hoplength, size = batch_size)
+            else:
+                pathhops_maxlength = np.ones(batch_size, dtype = np.float32) * pathhops_length_limit
 
-                output_queue.put((batch_count, y_true))
+            # Generate random short paths and assemble y_true, consisting of batch_size paths, each made up of
+            # * number of path hops
+            # * mean value of dissimilarity random variable
+            # * variance of  dissimilarity random variable
+            # * datapoint indices along path; ends with repeating last index if too few hops
+            paths, path_hops, total_dissimilarity_means, total_dissimilarity_variances = GDM.get_random_short_paths(batch_size, pathhops_maxlength)
+            paths = paths[:,:effective_max_pathhops + 1]
+            path_hops = np.minimum(path_hops, effective_max_pathhops)
+            return np.hstack([
+                path_hops[:,np.newaxis],
+                total_dissimilarity_means[:,np.newaxis],
+                total_dissimilarity_variances[:,np.newaxis],
+                paths,
+            ]).astype(np.float32, copy=False)
 
-        y_true_pregenerated = dict()
-        with tqdm(total = training_batches + 5, desc="Pre-computing training paths") as pbar:
-            todo_queue = queue.Queue()
-            output_queue = queue.Queue()
+        profile = resolve_memory_profile(
+            memory_mode,
+            datapoint_count=csi_time_domain.shape[0],
+            total_path_count=int(GDM.predecessor_matrix.shape[0]),
+            training_batches=training_batches,
+            max_batch_size=max_batch_size,
+            min_batch_size=min_batch_size,
+            max_pathhops=effective_max_pathhops,
+        )
 
-            for batch in tqdm(range(training_batches + 5), desc="Preparing threading inputs"):
-                todo_queue.put(batch)
+        stop_event = None
+        stream_queue = None
+        if profile["stream_batches"]:
+            print(
+                f"[memory] ChannelChart: streaming y_true batches with bounded queue "
+                f"(mode={profile['resolved_mode']}, avail_ram={profile['available_ram_gb']} GiB)",
+                flush=True,
+            )
+            stream_queue = queue.Queue(maxsize=24)
+            stop_event = threading.Event()
 
-            process_count = mp.cpu_count()
+            def stream_producer():
+                try:
+                    for batch_count in range(1, training_batches + 16):
+                        if stop_event.is_set():
+                            break
+                        y_true = build_y_true_batch(batch_count)
+                        while not stop_event.is_set():
+                            try:
+                                stream_queue.put((batch_count, y_true), timeout=0.5)
+                                break
+                            except queue.Full:
+                                continue
+                except BaseException as exc:
+                    stream_queue.put((-1, exc))
 
-            for i in tqdm(range(process_count), desc="Starting Threads"):
-                todo_queue.put(-1)
-                t = threading.Thread(target = batch_generator_worker, args = (todo_queue, output_queue))
-                t.start()
+            producer_thread = threading.Thread(target=stream_producer, daemon=True)
+            producer_thread.start()
 
-            finished_processes = 0
-            while finished_processes != process_count:
-                batch_count, y_true = output_queue.get()
+            def random_pair_batch_generator():
+                all_datapoints = np.arange(csi_time_domain.shape[0], dtype=np.int32)
+                while True:
+                    batch_count, payload = stream_queue.get()
+                    if batch_count == -1:
+                        raise RuntimeError(f"Batch producer failed: {payload}") from payload
+                    yield all_datapoints, payload
+        else:
+            def batch_generator_worker(todo_queue, output_queue):
+                while True:
+                    batch_count = todo_queue.get()
+                    if batch_count == -1:
+                        output_queue.put((-1, None))
+                        break
+                    output_queue.put((batch_count, build_y_true_batch(batch_count)))
 
-                if batch_count == -1:
-                    finished_processes = finished_processes + 1
-                else:
-                    y_true_pregenerated[batch_count] = y_true
-                    pbar.update(1)
+            y_true_pregenerated = dict()
+            with tqdm(total = training_batches + 5, desc="Pre-computing training paths") as pbar:
+                todo_queue = queue.Queue()
+                output_queue = queue.Queue()
 
-        def random_pair_batch_generator():
-            all_datapoints = np.arange(csi_time_domain.shape[0])
-            batch_count = 0
-            while True:
-                batch_count = batch_count + 1
-                yield all_datapoints, y_true_pregenerated[batch_count]
-                
-        
+                for batch in tqdm(range(training_batches + 5), desc="Preparing threading inputs"):
+                    todo_queue.put(batch)
+
+                process_count = mp.cpu_count()
+
+                for i in tqdm(range(process_count), desc="Starting Threads"):
+                    todo_queue.put(-1)
+                    t = threading.Thread(target = batch_generator_worker, args = (todo_queue, output_queue))
+                    t.start()
+
+                finished_processes = 0
+                while finished_processes != process_count:
+                    batch_count, y_true = output_queue.get()
+
+                    if batch_count == -1:
+                        finished_processes = finished_processes + 1
+                    else:
+                        y_true_pregenerated[batch_count] = y_true
+                        pbar.update(1)
+
+            def random_pair_batch_generator():
+                all_datapoints = np.arange(csi_time_domain.shape[0], dtype=np.int32)
+                batch_count = 0
+                while True:
+                    batch_count = batch_count + 1
+                    yield all_datapoints, y_true_pregenerated[batch_count]
+
         random_path_dataset = tf.data.Dataset.from_generator(random_pair_batch_generator,
             output_signature=(tf.TensorSpec(shape=(csi_time_domain.shape[0]), dtype=tf.int32),
-            tf.TensorSpec(shape=(None, 1 + 2 + max_pathhops + 1), dtype=tf.float32)))
+            tf.TensorSpec(shape=(None, 1 + 2 + effective_max_pathhops + 1), dtype=tf.float32)))
 
         # Train Forward Charting Function
         training_loss = ChannelChartingLoss(timestamps, acceleration_mean = acceleration_mean, acceleration_variance = acceleration_variance, acceleration_weight = acceleration_weight)
@@ -486,7 +633,11 @@ class ChannelChart:
         
         # Compile and fit
         training_model.compile(loss = training_loss, optimizer = optimizer, metrics = train_metrics)
-        self.history = training_model.fit(random_path_dataset, steps_per_epoch = training_batches, callbacks = train_callbacks)
+        try:
+            self.history = training_model.fit(random_path_dataset, steps_per_epoch = training_batches, callbacks = train_callbacks)
+        finally:
+            if stop_event is not None:
+                stop_event.set()
 
     def predict(self, csi_time_domain):
         csi_time_domain_tensor = tf.constant(csi_time_domain)

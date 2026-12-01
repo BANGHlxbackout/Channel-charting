@@ -14,7 +14,7 @@ Benchmark 表是当前方法清单、公开结果和实验协议的工作依据�
 ## 当前统一数据与 Benchmark 协议
 
 - 当前导师与用户最新决定（2026-12-01）：统一采用 **DICHASUS cf02–04 的 `rev2`（DaRUS version 3.0，`doi:10.18419/darus-2854`）**。
-- 按 `cf02 → cf03 → cf04` 顺序拼接并全局四取一（`global_idx % 4 == 0`），标准样本数为 `N=20,851`（原始帧 `83,403`）；统一预处理入口为 `preprocess_rev2_shard.py`（包含官方 `rev2` 全局 STO 相位斜率归一化 `normalize_global_sto` 与 `reftx-offsets` 校准）。
+- 按 `cf02 → cf03 → cf04` 顺序拼接并全局四取一（`global_idx % 4 == 0`），标准样本数为 `N=20,851`（原始帧 `83,403`）；统一预处理入口为 `scripts/prepare_dichasus_rev2.py`（包含官方 `rev2` 全局 STO 相位斜率归一化 `normalize_global_sto` 与 `reftx-offsets` 校准）。
 - 历史上 `rev1`（`N=20,997`）保存的 embedding 与结果仅作历史参考（`reference_only`），不得混入 `rev2` 表 3 正式排名。
 - 当前 Benchmark 的原图指标为 KS、CT、TW；采用导师协议：每个 seed 有放回抽取 1/10 节点（`2,085` 点）、`104` 近邻，同一 seed 下所有方法共用同一评价索引。
 - 仿射距离指标在相同全部节点上计算，至少交付 Mean、DRMS、Median、P90、P95、Max，单位为米。
@@ -41,21 +41,20 @@ Full/NLoS × Train/Test 是此前另一套泛化实验协议，不是当前 Benc
 
 ## 当前资产事实
 
-- `ADP孪生图谱`：seed10 训练结果、embedding 和历史评价已存在；P0 不重训，只按当前 Benchmark 协议重评保存 embedding。未来多 seed 由 P3 统一决定。
-- `ChronoChart`：seed10 训练结果、checkpoint 和评价已存在；P0 不重训，只取与 `N=20,997` 对应的保存 embedding 进入 Benchmark。未来多 seed 由 P3 统一决定。
-- `完整测地损失`：本机作者代码已在 rev1 上运行过一次，但只保留 Notebook 状态和部分指标，没有形成独立 embedding、checkpoint、完整 result JSON、图谱和报告，因此尚未完成 Benchmark 交付。
-- `仅测地损失`、`测地＋加速度`、`测地＋不确定性`：需从作者 ablation 代码核准配置后执行。
-- 本机 Triplet 对应 Ferrand 等人的 *Triplet-Based Wireless Channel Charting: Architecture and Experiments*，不是表中的`即时三元组图谱`，不得混用名称或结果。
-- `N2D-CC`和`即时三元组图谱`的原论文不是 DICHASUS Benchmark；`核心记忆流式图谱`有公开实现；`双记忆流式图谱`暂未确认公开实现。这些方法不在当前测地损失任务中。
+- 历史 `rev1`（`N=20,997`）结果仅保留在 `results/benchmark_rev1/` 作参考，不用于 `rev2` 表 3 正式比较。
+- `完整测地损失`（+ 三项消融 `仅测地损失`、`测地＋加速度`、`测地＋不确定性`）：原生基于 `rev2`（`N=20,851`），已整合至 `methods/geodesic_uncertainty_loss/`，需脚本化为无头 CLI（`run_geodesic.py`）并产出完整 `rev2` 交付物。
+- `ADP孪生图谱`：基于 `run_adp_fused.py` 与 `run_adp_siamese.py`，需改接 `rev2` 共享缓存（`N=20,851`）与统一评价接口重跑。
+- `ChronoChart`：需从官方 `Fraunhofer-IIS/ChronoChart` 补全缺失的 `src/localization/data/`，并改接 `rev2` 共享缓存（`N=20,851`）重跑；表 2 中原文旧版全量 15 次中位结果在表 3 中单列对照。
+- 本机曾存在但不在当前目录的 Triplet 对应 Ferrand 等人的论文，不是表中的`即时三元组图谱`，不得混用名称或结果。
+- `N2D-CC`、`即时三元组图谱`、`双记忆流式图谱`、`核心记忆流式图谱`将在前 3 个方法单种子质量验收通过后依次适配 `rev2`（流式方法按时间顺序在线更新，离线方法输入同批 CSI）。
 
 ## 当前执行顺序
 
-1. 复用保存 embedding，统一重评`ADP孪生图谱`和`ChronoChart`。
-2. 把`完整测地损失`补成命令行可复现、产物完整的 rev1 Benchmark 结果。
-3. 在同预算下完成三项测地损失消融。
-4. 审核 seed10 结果、资源和协议后，再决定是否启动 20 次重复运行。
-5. 后续另立任务处理其余表格方法。
-6. 基线排名稳定后再设计`本文方法`，不得把参数搜索或协议差异包装成创新。
+1. **阶段 0**：建立 `rev2` 文档与统一协议，统一 `common_metrics.py` / `common_dichasus.py` / `scripts/prepare_dichasus_rev2.py`，补全 `ChronoChart` 数据模块，在 Colab 完成 `rev2` 下载、预处理与 Google Drive 持久化（`N=20,851`）。
+2. **阶段 1**：将 `完整测地损失`、`ADP孪生图谱`、`ChronoChart` 脚本化后在 Colab 完成 `seed10` 单种子复现与指标/图谱验收。
+3. **阶段 2**：依次实现与适配 `核心记忆流式图谱`、`双记忆流式图谱`、`N2D-CC`、`即时三元组图谱` 的 `seed10` 基线。
+4. **阶段 3**：在统一 20 次随机种子与统一未收敛剔除判据下完成表 3（含测地三项消融）的 20 次重复均值统计。
+5. **阶段 4**：基线排名稳定后再提出并验证`本文方法`，不得把参数搜索或协议差异包装成创新。
 
 ## 每日汇报
 

@@ -1,6 +1,127 @@
-import tensorflow as tf
-import numpy as np
 import abc
+import os
+import tempfile
+import numpy as np
+import tensorflow as tf
+
+
+def detect_available_ram_bytes() -> int | None:
+    """Return conservative estimate of usable system/container RAM in bytes."""
+    candidates: list[int] = []
+
+    meminfo_path = "/proc/meminfo"
+    if os.path.exists(meminfo_path):
+        try:
+            with open(meminfo_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemAvailable:"):
+                        kb = int(line.split()[1])
+                        candidates.append(kb * 1024)
+                        break
+        except (OSError, ValueError):
+            pass
+
+    for limit_path, usage_path in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    ):
+        if os.path.exists(limit_path) and os.path.exists(usage_path):
+            try:
+                raw_lim = open(limit_path, "r", encoding="utf-8").read().strip()
+                if raw_lim != "max":
+                    lim = int(raw_lim)
+                    use = int(open(usage_path, "r", encoding="utf-8").read().strip())
+                    if 0 < lim < (1 << 60):
+                        candidates.append(max(lim - use, 0))
+            except (OSError, ValueError):
+                pass
+
+    if not candidates:
+        try:
+            import psutil  # type: ignore
+
+            candidates.append(int(psutil.virtual_memory().available))
+        except Exception:
+            pass
+
+    if not candidates and hasattr(os, "sysconf"):
+        try:
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                candidates.append(int(pages * page_size))
+        except (OSError, ValueError):
+            pass
+
+    positive = [c for c in candidates if c > 0]
+    return min(positive) if positive else None
+
+
+def estimate_full_memory_bytes(
+    datapoint_count: int,
+    total_path_count: int = 40000,
+    training_batches: int = 3000,
+    max_batch_size: int = 4000,
+    min_batch_size: int = 500,
+    max_pathhops: int = 100,
+) -> int:
+    """Estimate peak host RAM required by in-memory full-precision execution."""
+    n = int(datapoint_count)
+    # adp_mean + adp_var (float64) + realizations/work buffers (float64/int8)
+    matrix_bytes = n * n * (8 + 8 + 8 + 8 + 1)
+    # predecessor_matrix (int32) + choices (int8)
+    path_table_bytes = int(total_path_count) * n * 5
+    # Pre-generated y_true dictionary (~avg batch size) + 2.5 GiB TF/OS headroom
+    avg_batch = 0.5 * (min_batch_size + max_batch_size)
+    row_cols = 3 + max_pathhops + 1
+    pregen_bytes = int(training_batches * avg_batch * row_cols * 4)
+    headroom_bytes = int(2.5 * (1024**3))
+    return matrix_bytes + path_table_bytes + pregen_bytes + headroom_bytes
+
+
+def resolve_memory_profile(
+    mode: str | None = "auto",
+    *,
+    datapoint_count: int,
+    total_path_count: int = 40000,
+    training_batches: int = 3000,
+    max_batch_size: int = 4000,
+    min_batch_size: int = 500,
+    max_pathhops: int = 100,
+) -> dict:
+    """Select 'full' or 'low_mem' execution settings based on available device RAM."""
+    requested = mode if mode is not None else os.environ.get("GEODESIC_MEMORY_MODE", "auto")
+    if requested not in ("auto", "full", "low_mem"):
+        raise ValueError(f"Unsupported memory_mode={requested!r}; expected 'auto', 'full', or 'low_mem'.")
+
+    avail_bytes = detect_available_ram_bytes()
+    est_full_bytes = estimate_full_memory_bytes(
+        datapoint_count,
+        total_path_count=total_path_count,
+        training_batches=training_batches,
+        max_batch_size=max_batch_size,
+        min_batch_size=min_batch_size,
+        max_pathhops=max_pathhops,
+    )
+
+    if requested == "auto":
+        if avail_bytes is None:
+            resolved = "low_mem" if datapoint_count > 5000 else "full"
+        else:
+            resolved = "full" if avail_bytes * 0.75 >= est_full_bytes else "low_mem"
+    else:
+        resolved = requested
+
+    use_low_mem = resolved == "low_mem"
+    return {
+        "requested_mode": requested,
+        "resolved_mode": resolved,
+        "use_memmap": use_low_mem,
+        "stream_batches": use_low_mem,
+        "matrix_dtype": np.float32 if use_low_mem else np.float64,
+        "available_ram_gb": None if avail_bytes is None else round(avail_bytes / (1024**3), 2),
+        "estimated_full_ram_gb": round(est_full_bytes / (1024**3), 2),
+    }
 
 class GaussianDissimilarityMetric(abc.ABC):
     """
@@ -85,17 +206,64 @@ def compute_adp_dissimilarity_matrix(csi_array):
 	return dissim_upper_tri + tf.transpose(dissim_upper_tri)
 
 class ADPDissimilarityMetric(GaussianDissimilarityMetric):
-    def __init__(self, csi_time_domain, adp_to_mean_variance_distance_func):
+    def __init__(self, csi_time_domain, adp_to_mean_variance_distance_func, memory_mode="auto"):
+        n = int(csi_time_domain.shape[0])
+        profile = resolve_memory_profile(memory_mode, datapoint_count=n)
+        self.memory_mode = profile["resolved_mode"]
         adp_dissimilarity_matrix = compute_adp_dissimilarity_matrix(csi_time_domain).numpy()
-        self.adp_distance_mean, self.adp_distance_variance = adp_to_mean_variance_distance_func(adp_dissimilarity_matrix)
+        target_dtype = profile["matrix_dtype"]
+
+        if profile["use_memmap"]:
+            self._tmpdir = tempfile.TemporaryDirectory(prefix="adp_metric_")
+            self.adp_distance_mean = np.memmap(
+                os.path.join(self._tmpdir.name, "mean.dat"),
+                dtype=target_dtype,
+                mode="w+",
+                shape=(n, n),
+            )
+            self.adp_distance_variance = np.memmap(
+                os.path.join(self._tmpdir.name, "var.dat"),
+                dtype=target_dtype,
+                mode="w+",
+                shape=(n, n),
+            )
+            block_size = 1024
+            for start in range(0, n, block_size):
+                stop = min(start + block_size, n)
+                mean_blk, var_blk = adp_to_mean_variance_distance_func(adp_dissimilarity_matrix[start:stop])
+                self.adp_distance_mean[start:stop] = np.asarray(mean_blk, dtype=target_dtype)
+                self.adp_distance_variance[start:stop] = np.asarray(var_blk, dtype=target_dtype)
+            self.adp_distance_mean.flush()
+            self.adp_distance_variance.flush()
+            del adp_dissimilarity_matrix
+        else:
+            self._tmpdir = None
+            mean_arr, var_arr = adp_to_mean_variance_distance_func(adp_dissimilarity_matrix)
+            del adp_dissimilarity_matrix
+            self.adp_distance_mean = np.asarray(mean_arr, dtype=target_dtype)
+            self.adp_distance_variance = np.asarray(var_arr, dtype=target_dtype)
 
     def get_realization(self, output_matrix, variance_scale):
-        rng = np.random.default_rng()
-        finite_distances = np.triu(self.adp_distance_mean != np.inf)
-        random_numbers = np.abs(rng.normal(self.adp_distance_mean[finite_distances], np.zeros_like(np.sqrt(self.adp_distance_variance[finite_distances] * variance_scale))))
+        n = output_matrix.shape[0]
+        out_dtype = output_matrix.dtype
         output_matrix.fill(np.inf)
-        output_matrix[finite_distances] = random_numbers
-        np.transpose(output_matrix)[finite_distances] = random_numbers
+        block_size = 1024
+        col_idx = np.arange(n)[None, :]
+        for start in range(0, n, block_size):
+            stop = min(start + block_size, n)
+            block = np.asarray(self.adp_distance_mean[start:stop], dtype=out_dtype)
+            # Keep exact upper-triangular behavior from upstream (variance term was zeros_like -> abs(mean))
+            row_idx = np.arange(start, stop)[:, None]
+            mask = np.isfinite(block) & (col_idx >= row_idx)
+            if np.any(mask):
+                out_block = output_matrix[start:stop]
+                out_block[mask] = np.abs(block[mask])
+        for start in range(0, n, block_size):
+            stop = min(start + block_size, n)
+            for j in range(start + 1, stop):
+                output_matrix[j, start:j] = output_matrix[start:j, j]
+            if stop < n:
+                output_matrix[stop:, start:stop] = output_matrix[start:stop, stop:].T
 
     def mean_variance_along_path(self, paths, mask):
         # Assume that ADP dissimilarity observations are perfectly uncorrelated
@@ -163,18 +331,16 @@ class VelocityDissimilarityMetric(GaussianDissimilarityMetric):
 
     def get_realization(self, output_matrix, variance_scale):
         velocities = self.velocity_model.get_realization(self.timestamps[:-1], variance_scale)
-        displacements = np.concatenate([[0], np.cumsum(velocities * np.diff(self.timestamps))])
-        output_matrix[:] = np.abs(displacements[np.newaxis,:] - displacements[:,np.newaxis])
-
-        # Numerical trick that makes shortest path algorithm "skip" unnecessary intermediary hops:
-        # Add a tiny additional cost to each hop. This way, e.g. path A->C is cheaper than path A->B->C
-        # Since this reduces the overall path length (and hence also the length of the longest shortest path),
-        # this makes path generation much faster later on.
-        # (Since CC runs shortest path algorithm on neighborhood graph, not all intermediary nodes will be skipped.
-        # This is only achieved later through path contraction.)
-        path_hop_cost = np.ones_like(output_matrix) * 1e-5
-        np.fill_diagonal(path_hop_cost, 0)
-        output_matrix[:] += path_hop_cost
+        # Keep prefix-sum displacement accumulation in float64 to avoid drift across long sequences.
+        displacements = np.concatenate([[0.0], np.cumsum(velocities * np.diff(self.timestamps), dtype=np.float64)])
+        n = len(displacements)
+        out_dtype = output_matrix.dtype
+        hop = out_dtype.type(1e-5)
+        for start in range(0, n, 1024):
+            stop = min(start + 1024, n)
+            blk = np.abs(displacements[None, :] - displacements[start:stop, None]).astype(out_dtype, copy=False)
+            output_matrix[start:stop] = blk + hop
+        np.fill_diagonal(output_matrix, 0.0)
 
     def mean_variance_along_path(self, paths, mask):
         t_a = self.timestamps[paths[:,:-1]]

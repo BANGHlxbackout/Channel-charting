@@ -37,8 +37,15 @@ from scipy.sparse.csgraph import connected_components, shortest_path
 from sklearn.manifold import MDS
 from sklearn.neighbors import NearestNeighbors, kneighbors_graph
 
-from common_dichasus import DEFAULT_DATA1, load_data1
-from common_metrics import affine_transform, chart_metrics, localization_error_summary, write_json
+from common_dichasus import DEFAULT_DATA1, load_data1, load_rev2_dataset
+from common_metrics import (
+    affine_transform,
+    chart_metrics,
+    evaluate_and_save,
+    localization_error_summary,
+    plot_chart,
+    write_json,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -416,51 +423,6 @@ def run_mds(dissimilarity: np.ndarray, seed: int, max_iter: int, n_init: int) ->
 
 
 # ---------------------------------------------------------------------------
-# Visualization
-# ---------------------------------------------------------------------------
-
-def plot_chart(path: Path, reference: np.ndarray, embedding: np.ndarray, title: str) -> None:
-    """Save a side-by-side scatter plot of ground truth vs. chart embedding.
-
-    Points are coloured by their (x, y) ground-truth position so that
-    spatially corresponding regions can be visually compared.
-
-    Args:
-        path: Output file path (e.g. ``results/.../chart.png``).
-        reference: Ground-truth 2-D positions (N, 2).
-        embedding: MDS embedding positions (N, 2), will be affinely aligned.
-        title: Title for the right-hand subplot.
-    """
-    # Align embedding to ground truth via affine (similarity) transform
-    aligned = affine_transform(reference, embedding)
-
-    # Colour map: R = normalized x, G = normalized y, B = constant
-    colors = np.zeros((len(reference), 3), dtype=np.float32)
-    colors[:, 0] = (reference[:, 0] - reference[:, 0].min()) / np.ptp(reference[:, 0])
-    colors[:, 1] = (reference[:, 1] - reference[:, 1].min()) / np.ptp(reference[:, 1])
-    colors[:, 2] = 0.25
-
-    fig, axes = plt.subplots(1, 2, figsize=(9, 4))
-
-    # Left: ground truth
-    axes[0].scatter(reference[:, 0], reference[:, 1], c=colors, s=5, linewidths=0)
-    axes[0].set_title("Ground Truth")
-    axes[0].axis("equal")
-    axes[0].grid(True, alpha=0.25)
-
-    # Right: aligned embedding
-    axes[1].scatter(aligned[:, 0], aligned[:, 1], c=colors, s=5, linewidths=0)
-    axes[1].set_title(title)
-    axes[1].axis("equal")
-    axes[1].grid(True, alpha=0.25)
-
-    fig.tight_layout()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=180)
-    plt.close(fig)
-
-
-# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -471,11 +433,27 @@ def main() -> None:
     )
     parser.add_argument(
         "--data-path", type=Path, default=DEFAULT_DATA1,
-        help="Path to the DICHASUS data1 directory",
+        help="Path to the DICHASUS data1 or rev2 cache directory",
+    )
+    parser.add_argument(
+        "--rev2", action="store_true",
+        help="Load chronological DICHASUS rev2 20,851-sample cache via load_rev2_dataset",
+    )
+    parser.add_argument(
+        "--expect-samples", type=int, default=20851,
+        help="Expected sample count when --rev2 is enabled (0 to skip check)",
     )
     parser.add_argument(
         "--out-dir", type=Path, default=Path("results/adp_fused"),
         help="Root directory for experiment outputs",
+    )
+    parser.add_argument(
+        "--flat-out-dir", action="store_true",
+        help="Write outputs directly to --out-dir instead of --out-dir/<run_name>",
+    )
+    parser.add_argument(
+        "--subset-path", type=Path, default=None,
+        help="Shared metric_subset_seed<seed>.npy path for benchmark evaluation",
     )
     parser.add_argument(
         "--stride", type=int, default=10,
@@ -530,11 +508,11 @@ def main() -> None:
     t0 = time.time()
 
     # ---- 1. Load data ----
-    # load_data1 returns a DichasusData namedtuple with:
-    #   h_by_array: (N, 4, 8, 13)  — CSI tensor split by array
-    #   ue_pos:     (N, 2)          — user-equipment ground-truth positions
-    #   timestamps: (N,)            — wall-clock timestamps (seconds)
-    data = load_data1(args.data_path, seed=args.seed)
+    if args.rev2:
+        expected = args.expect_samples if args.expect_samples > 0 else None
+        data = load_rev2_dataset(args.data_path, expected_samples=expected)
+    else:
+        data = load_data1(args.data_path, seed=args.seed)
 
     # Subsample to keep computation tractable
     idx = select_indices(len(data.h_by_array), args.stride, args.max_samples)
@@ -544,7 +522,7 @@ def main() -> None:
 
     # ---- 2. Prepare output directory & caching paths ----
     run_name = f"stride{args.stride}_n{len(idx)}_seed{args.seed}"
-    out_dir = args.out_dir / run_name
+    out_dir = args.out_dir if args.flat_out_dir else (args.out_dir / run_name)
     out_dir.mkdir(parents=True, exist_ok=True)
     adp_path = out_dir / "adp.npy"
     fused_path = out_dir / "fused.npy"
@@ -633,6 +611,34 @@ def main() -> None:
 
     # ---- 7. Evaluate the chart ----
     pos_mds = pos[mds_indices]
+    if args.rev2 or args.subset_path is not None:
+        node_idx = (data.indices[idx] if hasattr(data, "indices") else idx)[mds_indices]
+        result = evaluate_and_save(
+            method="ADP_Fused_MDS",
+            reference=pos_mds,
+            embedding=embedding,
+            out_dir=out_dir,
+            seed=args.seed,
+            subset_path=args.subset_path,
+            indices=node_idx,
+            extra_metadata={
+                "paper": "Angle-Delay Profile-Based and Timestamp-Aided Dissimilarity Metrics for Channel Charting",
+                "dataset": str(args.data_path),
+                "run_name": run_name,
+                "stride": int(args.stride),
+                "gamma": gamma,
+                "neighbors": int(used_neighbors),
+                "mds_iter": int(args.mds_iter),
+                "mds_n_init": int(args.mds_n_init),
+                "mds_reduction": int(args.mds_reduction),
+                "exact_notebook_gamma": bool(args.exact_notebook_gamma),
+                "elapsed_s": float(time.time() - t0),
+            },
+        )
+        np.savez(out_dir / "distance_data.npz", indices=idx, positions=pos)
+        print("RESULT", result)
+        return
+
     metrics = chart_metrics(pos_mds, embedding)
     errors = localization_error_summary(pos_mds, embedding)
 

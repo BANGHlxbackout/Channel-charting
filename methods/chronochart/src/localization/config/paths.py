@@ -16,7 +16,7 @@ class PathConfig:
     root_dir:Path = ROOT_DIR
     
     data_dir:Path = root_dir / "data"
-    dichasus:Path = Path(r"D:\Download\dichasus")
+    dichasus:Path = Path(os.getenv("DICHASUS_DATASET_DIR", str(data_dir / "dichasus")))
     passive_train:Path = data_dir / "passive/train.h5"
     passive_p1_test:Path = data_dir / "passive/test.h5"
     passive_p2_test:Path = data_dir / "passive/test2.h5"

@@ -15,8 +15,15 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
-from common_dichasus import DEFAULT_DATA1, load_data1
-from common_metrics import affine_transform, chart_metrics, localization_error_summary, write_json
+from common_dichasus import DEFAULT_DATA1, load_data1, load_rev2_dataset
+from common_metrics import (
+    affine_transform,
+    chart_metrics,
+    evaluate_and_save,
+    localization_error_summary,
+    plot_chart,
+    write_json,
+)
 from run_adp_fused import select_indices
 
 
@@ -96,43 +103,16 @@ def predict(model: nn.Module, h: np.ndarray, device: torch.device, batch_size: i
     return np.concatenate(out, axis=0)
 
 
-def plot_chart(path: Path | None, reference: np.ndarray, embedding: np.ndarray, title: str,
-               *, axes=None, align: bool = True, include_reference: bool = True) -> None:
-    aligned = affine_transform(reference, embedding) if align else embedding
-    colors = np.zeros((len(reference), 3), dtype=np.float32)
-    colors[:, 0] = (reference[:, 0] - reference[:, 0].min()) / np.ptp(reference[:, 0])
-    colors[:, 1] = (reference[:, 1] - reference[:, 1].min()) / np.ptp(reference[:, 1])
-    colors[:, 2] = 0.25
-
-    standalone = axes is None
-    if standalone:
-        if include_reference:
-            fig, axes = plt.subplots(1, 2, figsize=(9, 4))
-        else:
-            fig, chart_axis = plt.subplots(1, 1, figsize=(4.5, 4))
-            axes = (None, chart_axis)
-    if axes[0] is not None:
-        axes[0].scatter(reference[:, 0], reference[:, 1], c=colors, s=5, linewidths=0)
-        axes[0].set_title("Ground Truth")
-        axes[0].axis("equal")
-        axes[0].grid(True, alpha=0.25)
-    axes[1].scatter(aligned[:, 0], aligned[:, 1], c=colors, s=5, linewidths=0)
-    axes[1].set_title(title)
-    axes[1].axis("equal")
-    axes[1].grid(True, alpha=0.25)
-    if standalone:
-        fig.tight_layout()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path, dpi=180)
-        plt.close(fig)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-path", type=Path, default=DEFAULT_DATA1)
+    parser.add_argument("--rev2", action="store_true", help="Load chronological DICHASUS rev2 cache.")
+    parser.add_argument("--expect-samples", type=int, default=20851)
     parser.add_argument("--test-data-path", type=Path, default=None)
     parser.add_argument("--distance-run", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, default=Path("results/adp_siamese"))
+    parser.add_argument("--flat-out-dir", action="store_true")
+    parser.add_argument("--subset-path", type=Path, default=None)
     parser.add_argument("--stride", type=int, default=1)
     parser.add_argument("--max-samples", type=int, default=None)
     parser.add_argument("--seed", type=int, default=10)
@@ -150,10 +130,17 @@ def main() -> None:
 
     t0 = time.time()
     device = torch.device(args.device)
-    data = load_data1(args.data_path, seed=args.seed)
+    if args.rev2:
+        expected = args.expect_samples if args.expect_samples > 0 else None
+        data = load_rev2_dataset(args.data_path, expected_samples=expected)
+        node_indices = data.indices
+    else:
+        data = load_data1(args.data_path, seed=args.seed)
+        node_indices = np.arange(len(data.h_by_array), dtype=np.int64)
     idx = select_indices(len(data.h_by_array), args.stride, args.max_samples)
     h = data.h_by_array[idx]
     pos = data.ue_pos[idx]
+    saved_node_indices = node_indices[idx]
 
     distance_data_path = args.distance_run / "distance_data.npz"
     saved = np.load(distance_data_path if distance_data_path.exists() else args.distance_run / "embedding.npz")
@@ -166,7 +153,7 @@ def main() -> None:
     margin = float(np.quantile(distances, 0.01))
 
     run_name = f"stride{args.stride}_n{len(idx)}_seed{args.seed}"
-    out_dir = args.out_dir / run_name
+    out_dir = args.out_dir if args.flat_out_dir else (args.out_dir / run_name)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     model = ForwardChartingFunction(input_shape=h.shape[1:]).to(device)
@@ -175,6 +162,9 @@ def main() -> None:
     schedule = train_schedule()
     if args.session_limit is not None:
         schedule = schedule[: args.session_limit]
+
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats(device)
 
     history = []
     for session_idx, (lr, batch_size, samples) in enumerate(schedule, start=1):
@@ -217,6 +207,38 @@ def main() -> None:
         torch.save(model.state_dict(), out_dir / "model.pt")
 
     embedding = predict(model, h, device)
+    peak_gpu_mb = (
+        float(torch.cuda.max_memory_allocated(device) / (1024 * 1024))
+        if device.type == "cuda" and torch.cuda.is_available()
+        else None
+    )
+
+    if (args.rev2 or args.subset_path is not None) and args.test_data_path is None:
+        result = evaluate_and_save(
+            method="ADP孪生图谱",
+            reference=pos,
+            embedding=embedding,
+            out_dir=out_dir,
+            seed=args.seed,
+            subset_path=args.subset_path,
+            indices=saved_node_indices,
+            extra_metadata={
+                "paper": "Angle-Delay Profile-Based and Timestamp-Aided Dissimilarity Metrics for Channel Charting",
+                "dataset": str(args.data_path),
+                "distance_run": str(args.distance_run),
+                "run_name": run_name,
+                "stride": int(args.stride),
+                "margin": margin,
+                "history": history,
+                "final_loss": float(history[-1]["loss"]) if history else None,
+                "peak_gpu_mb": peak_gpu_mb,
+                "checkpoint": str(out_dir / "model.pt"),
+                "elapsed_s": float(time.time() - t0),
+            },
+        )
+        print("RESULT", json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+        return
+
     subset_size = max(1, int(len(pos) * args.metric_subset_fraction))
     if args.test_data_path is None:
         subset_indices = random.sample(range(len(pos)), subset_size)
