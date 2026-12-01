@@ -1,0 +1,8 @@
+{
+  "method": "ChronoChart scratch three-objective training",
+  "condition": "full",
+  "training": "condition Train only; fixed final epoch; validation disabled",
+  "test": "frozen final Train model",
+  "gt_use": "offline final evaluation and plotting only",
+  "metrics": "CT/TW/KS once on all raw embedding nodes; affine alignment only for localization errors"
+}

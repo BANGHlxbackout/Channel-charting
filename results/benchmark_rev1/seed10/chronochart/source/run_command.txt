@@ -1,0 +1,1 @@
+D:\anaconda3\envs\diffusion_charting\python.exe methods\adp_train_test_snlos\run_chronochart_scratch.py --condition full --train-data-path datasets\adp_shard4_train_test_snlos\S_full_train --test-data-path datasets\adp_shard4_train_test_snlos\S_full_test --out-dir results\adp_shard4_train_test_snlos\chronochart\full_scratch_k10 --k 10 --epochs 200 --batch-size 128 --device cuda:0
