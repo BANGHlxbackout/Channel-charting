@@ -3,8 +3,8 @@
 - 更新日期：2026-11-30。
 - 当前目标：按导师 Benchmark 在 DICHASUS rev1 上完成公平复现和统一排名，随后基于最强可复现方法设计`本文方法`。
 - 总任务：[Benchmark rev1：完整测地损失及三项消融总任务](../tasks/Benchmark_rev1_geodesic_completion_2026-11-30.md)。
-- 当前 active task：[阶段零：Benchmark本地代码整理与GitHub入库](../tasks/Benchmark_code_integration_2026-12-01.md)。
-- 当前阶段：新worktree已创建，正在删除旧上下文并复制本地已跑通代码；尚未commit或push。
+- 当前 active task：[阶段一：ADP孪生图谱与ChronoChart保存结果的seed10统一指标复算](../tasks/Benchmark_rev1_P0_protocol_and_saved_embedding_revaluation_2026-11-30.md)。
+- 当前阶段：阶段零代码整理已完成并push到GitHub；准备执行阶段一，尚未重新计算指标。
 
 ## 当前冻结决策
 
@@ -52,12 +52,10 @@
 
 ## 当前下一动作
 
-1. 完成阶段零目录清理和本地已跑通代码复制。
-2. 逐文件核验复制代码与本地源哈希一致。
-3. 核验seed10 source结果哈希。
-4. 运行保留测试和最小导入检查。
-5. commit并push到`github/codex/benchmark-rev1`。
-6. 阶段零通过后，active task切换回阶段一。
+1. 按阶段一文档核验两份seed10 source结果和共同节点身份。
+2. 创建共同的seed10有放回评价索引。
+3. 分别复算ADP孪生图谱与ChronoChart完整指标和图谱。
+4. 完成阶段一质量审查，不生成统一比较或排名。
 
 ## 明确待办
 

@@ -1,6 +1,6 @@
 # 阶段零执行文档：Benchmark 本地代码整理与 GitHub 入库
 
-- 状态：READY_TO_COMMIT
+- 状态：COMPLETE
 - 日期：2026-12-01
 - 工作区：`D:\channel-charting-benchmark`
 - 分支：`codex/benchmark-rev1`
@@ -31,7 +31,7 @@
 - [x] seed10 source 结果已整理且哈希可追溯。
 - [x] 目标测试通过。
 - [x] Git diff逐文件审查完成；作者源码保留原有空白格式，不对复制代码做格式化改写。
-- [ ] commit SHA已报告并成功push到`github/codex/benchmark-rev1`。
+- [x] 根提交 `02f95b246d105254a43311e26f105f367b321ed6`已成功push到`github/codex/benchmark-rev1`。
 
 ## 停止条件
 
@@ -49,4 +49,4 @@
 - 两份方法源码和seed10 source结果已复制，并与本地源逐文件核验一致。
 - 当前预处理文件已恢复为主工作区已跑通版本，本阶段不做重构。
 - Python源码编译和三组导入检查通过；保留的8项单元测试通过。
-- 下一动作：逐文件审查Git diff，commit并push到GitHub。
+- 阶段零已完成。下一动作：切换到阶段一，按当前执行文档复算ADP孪生图谱与ChronoChart的seed10指标。

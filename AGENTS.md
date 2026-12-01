@@ -54,8 +54,8 @@
 - 已完成项不会因新会话或上下文压缩而无理由重跑。
 - 阶段一中`ADP孪生图谱`和`ChronoChart`只做 seed10 统一指标复算，不重新训练或覆盖原结果；这不替代未来阶段五的统一多随机种子计划。
 - 总任务：`docs/tasks/Benchmark_rev1_geodesic_completion_2026-11-30.md`，保存阶段一至阶段五的完整任务，不直接执行。
-- 当前 active task：`docs/tasks/Benchmark_code_integration_2026-12-01.md`。
-- 当前阶段零只删除旧上下文并原样复制本地已跑通代码和必要小型结果，不修改算法、路径或运行环境。
+- 当前 active task：`docs/tasks/Benchmark_rev1_P0_protocol_and_saved_embedding_revaluation_2026-11-30.md`。
+- 阶段零代码整理已完成并push到GitHub。当前阶段一只复算两份保存结果的seed10指标和图谱，不训练、不比较排名。
 - `N2D-CC`、`即时三元组图谱`、`核心记忆流式图谱`、`双记忆流式图谱`和`本文方法`不在当前任务范围。
 - 多随机种子/20次重复实验记录为 `TODO-BENCH-MULTISEED-001`，不属于当前阶段一；后续启动时所有正式排名方法必须使用同一随机种子列表并逐随机种子共用评价索引。
 
