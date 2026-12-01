@@ -1,73 +1,29 @@
 # 当前研究状态
 
-- 更新日期：2026-11-30。
-- 当前目标：按导师 Benchmark 在 DICHASUS rev1 上完成公平复现和统一排名，随后基于最强可复现方法设计`本文方法`。
-- 总任务：[Benchmark rev1：完整测地损失及三项消融总任务](../tasks/Benchmark_rev1_geodesic_completion_2026-11-30.md)。
-- 当前 active task：[阶段一：ADP孪生图谱与ChronoChart保存结果的seed10统一指标复算](../tasks/Benchmark_rev1_P0_protocol_and_saved_embedding_revaluation_2026-11-30.md)。
-- 当前阶段：阶段零代码整理已完成并push到GitHub；准备执行阶段一，尚未重新计算指标。
+- 更新日期：2026-12-01。
+- 当前目标：按导师《智能无线感知研究小组 Benchmark 进度表》在 **DICHASUS `rev2`** 上完成 7 个基线方法复现与统一排名，并在其上完成`本文方法`创新。
+- 总任务：[Benchmark rev2：7 基线复现与本文方法总任务](../tasks/Benchmark_rev2_progress_2026-12-01.md)。
+- 当前阶段：已从 `rev1`（`N=20,997`）切换至 **`rev2`（`N=20,851`）**，已完成 `rev2` 预处理脚本（`preprocess_rev2_shard.py`）与路径兼容改造；准备在 Colab/GPU 环境拉取 `rev2` 原始数据并跑通首个单种子验证（`完整测地损失`）。
 
-## 当前冻结决策
+## 当前冻结决策（对齐导师 Benchmark 进度表）
 
-- 数据统一使用本地 rev1 / old / DaRUS version 2.0 的 cf02–04。
-- 拼接顺序为 cf02→cf03→cf04，全局四取一，`N=20,997`。
-- 当前 Benchmark 不是 Full/NLoS × Train/Test 任务；不再把旧泛化协议当作本轮完成条件。
-- 对外只使用导师表格中的方法名称。
-- 表格信息不重复做无目的的全量搜索；实际使用某个方法、协议或公开数值时才核对原文和代码，发现不一致立即报告。
-- 当前阶段一只核验 seed10 保存 embedding 身份并统一复算指标，不训练任何方法；多随机种子/20次重复实验不在阶段一范围。
-- 阶段一验收同时要求结果质量：必须检查各自图谱形状和指标可信性，不能只检查脚本成功和文件齐全。训练稳定性与消融趋势属于后续训练任务，不在阶段一中讨论。
+- **数据集版本**：统一使用 **DICHASUS `cf02–04` `rev2`（DaRUS v3.0，`doi:10.18419/darus-2854`）**。
+- **拼接与抽样**：按 `cf02 → cf03 → cf04` 顺序拼接，全局四取一（`global_idx % 4 == 0`），标准样本量 `N=20,851`（原始帧数 `18,602 + 22,643 + 42,158 = 83,403`）。
+- **统一预处理入口**：`preprocess_rev2_shard.py`（包含官方 `rev2` 全局 STO 相位斜率归一化 `normalize_global_sto`、`reftx-offsets` 校准、13 taps 提取，输出至 `datasets/dichasus_rev2_shard4/`）。
+- **统一评测协议**：
+  - 重复次数：最终表 3 报告 **20 次重复运行均值**（单种子 `seed10` 仅用于先期跑通与质量验证，不得冒充 20 次均值）。
+  - 未收敛处理：记录各方法未收敛剔除次数与判据（待与导师确认统一阈值）。
+  - 距离指标（MAE ↓ / P95 ↓）：在全部节点上做**全图最优仿射对齐**后计算。
+  - 原图质量（KS ↓，CT / TW ↑）：在原图上有放回抽 `1/10` 点（`2,085` 点，**104 近邻**）计算，各方法共用输入点、抽样点与仿射对齐函数。
+  - 流式与离线同台：流式法随时间更新，离线法输入同批 CSI；真实坐标仅用于评测时的仿射拟合。
 
-## 已完成，不再训练
+## 历史 rev1 资产边界（不混入 rev2 排名）
 
-### ADP孪生图谱
-
-- 保存结果：`results/benchmark_rev1/seed10/adp_siamese/source/`。
-- 已有 embedding 和历史指标。
-- 当前只按 Benchmark 评价协议重评保存 embedding，不重新训练或覆盖原结果。
-
-### ChronoChart
-
-- 保存结果：`results/benchmark_rev1/seed10/chronochart/source/`。
-- 当前 Benchmark 使用与 rev1 `N=20,997` 对应的保存 embedding；旧 Test/NLoS 结果是历史资产，不是本轮强制交付。
-- 不重新训练或覆盖 checkpoint。
-
-## 当前未完成
-
-### 完整测地损失
-
-- 已整理代码：`methods/geodesic_uncertainty_loss/`。
-- 已在 rev1 上完成过一次 3000-batch Notebook 运行。
-- 已知 Notebook 指标：Train `CT/TW/KS=0.9939/0.9936/0.0986`，Test `0.9951/0.9951/0.0928`。
-- 缺少独立保存的 embedding、checkpoint、完整误差指标、配置、日志、图谱、result JSON 和报告，因此不能登记为 Benchmark 完成结果。
-
-### 测地损失消融
-
-- `仅测地损失`、`测地＋加速度`、`测地＋不确定性`尚未形成 rev1 正式结果。
-- 正式实现前必须核对作者 `ablation-study` 分支，不能按名称猜 loss 开关。
-
-## 明确排除的混淆
-
-- 本机 Triplet 对应 Ferrand 等人的 Triplet 论文，不是`即时三元组图谱`，不进入当前任务。
-- 旧 Stage-2、G1、P2、Full/NLoS Train/Test、trainable diffusion 等结果只保留历史记录，不是当前任务路线，也不能自动决定`本文方法`。
-- 已完成项不因新会话、上下文压缩或文档重写而重跑。
+- `results/benchmark_rev1/seed10/adp_siamese/source/` 与 `results/benchmark_rev1/seed10/chronochart/source/` 为早期 `rev1`（`N=20,997`）历史产物，**仅作历史参考**，不得直接填入 `rev2` 表 3。
+- `methods/chronochart/scripts/generate_cache.py` 原为全量读取且未做 `rev2` 全局 STO 补偿，迁移至 `rev2` 时需直接使用 `preprocess_rev2_shard.py` 输出转换或补齐全局 STO 补偿与四取一。
 
 ## 当前下一动作
 
-1. 按阶段一文档核验两份seed10 source结果和共同节点身份。
-2. 创建共同的seed10有放回评价索引。
-3. 分别复算ADP孪生图谱与ChronoChart完整指标和图谱。
-4. 完成阶段一质量审查，不生成统一比较或排名。
-
-## 明确待办
-
-- `TODO-BENCH-MULTISEED-001`：后续各训练方法的 seed10 质量通过后，为正式排名方法建立统一多随机种子/20次重复实验任务；该待办不属于当前阶段一。
-- 多 seed 不在当前任务中自动启动，也不能在 seed10 质量问题未解释时提前运行。
-
-## 默认读取顺序
-
-1. `docs/research/Research_Context.md`
-2. 本文件
-3. 当前 active task
-4. 与当前方法直接相关的 Benchmark 表、论文、作者代码和源结果
-5. 仅为核对已完成事实读取 `experiment_log.md`、`experiment_registry.md`
-
-不要从旧任务、旧 idea、archive、旧 README、历史 next step 或聊天摘要恢复研究方向。
+1. 将本地 `rev2` 改造提交并推送至 GitHub `codex/benchmark-rev1`。
+2. 在 Google Colab（GPU 运行时）挂载 Google Drive，下载 `rev2` `cf02–04` 与 `spec.json`，运行 `preprocess_rev2_shard.py` 验证样本数为 `20,851`。
+3. 跑通 `完整测地损失`（`methods/geodesic_uncertainty_loss/1_AllAntennas.ipynb`）单种子，核对与论文（MAE `0.330 m`）/ 官方 GitHub 修复版（MAE `0.295 m`）的差距，并向导师确认基准口径与未收敛判据。

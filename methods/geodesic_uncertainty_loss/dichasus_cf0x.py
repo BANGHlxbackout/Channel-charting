@@ -1,8 +1,9 @@
 import tensorflow as tf
 import numpy as np
 import json
+import os
 
-DATASET_DIR = "D:/Download/dichasus"
+DATASET_DIR = os.environ.get("DICHASUS_DATASET_DIR", "D:/Download/dichasus")
 
 inputpaths = [
     {
@@ -24,7 +25,11 @@ spec = None
 antenna_assignments = []
 antenna_count = 0
 
-with open(f"{DATASET_DIR}/specv2.0.json") as specfile:
+_spec_path = f"{DATASET_DIR}/spec.json"
+if not os.path.exists(_spec_path):
+    _spec_path = f"{DATASET_DIR}/specv2.0.json"
+
+with open(_spec_path) as specfile:
     spec = json.load(specfile)
     for antenna in spec["antennas"]:
         antenna_count = antenna_count + sum([len(row) for row in antenna["assignments"]])

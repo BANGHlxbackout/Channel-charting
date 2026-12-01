@@ -1,6 +1,6 @@
 # Channel Charting Benchmark 研究背景
 
-更新日期：2026-11-30。
+更新日期：2026-12-01。
 
 ## 长期目标
 
@@ -13,12 +13,12 @@ Benchmark 表是当前方法清单、公开结果和实验协议的工作依据�
 
 ## 当前统一数据与 Benchmark 协议
 
-- 当前用户决定：统一采用 DICHASUS cf02–04 的 rev1 / old / DaRUS version 2.0。
-- 原始文件位于 `D:\Download\dichasus`；按 cf02→cf03→cf04 拼接后全局四取一，当前实际样本数为 `N=20,997`。
-- 表格或论文中来自 rev2、其他数据集、其他样本数或其他聚合方式的结果只能保留为文献参考，不能伪装成 rev1 同协议结果。
-- 当前 Benchmark 的原图指标为 KS、CT、TW；采用导师协议：每个 seed 有放回抽取 1/10 节点、104 近邻，同一 seed 下所有方法共用同一评价索引。
+- 当前导师与用户最新决定（2026-12-01）：统一采用 **DICHASUS cf02–04 的 `rev2`（DaRUS version 3.0，`doi:10.18419/darus-2854`）**。
+- 按 `cf02 → cf03 → cf04` 顺序拼接并全局四取一（`global_idx % 4 == 0`），标准样本数为 `N=20,851`（原始帧 `83,403`）；统一预处理入口为 `preprocess_rev2_shard.py`（包含官方 `rev2` 全局 STO 相位斜率归一化 `normalize_global_sto` 与 `reftx-offsets` 校准）。
+- 历史上 `rev1`（`N=20,997`）保存的 embedding 与结果仅作历史参考（`reference_only`），不得混入 `rev2` 表 3 正式排名。
+- 当前 Benchmark 的原图指标为 KS、CT、TW；采用导师协议：每个 seed 有放回抽取 1/10 节点（`2,085` 点）、`104` 近邻，同一 seed 下所有方法共用同一评价索引。
 - 仿射距离指标在相同全部节点上计算，至少交付 Mean、DRMS、Median、P90、P95、Max，单位为米。
-- 先用 seed10 跑通和验收；稳定后为所有正式排名方法补充同一多 seed 列表。每个 seed 内训练、方法采样和评价索引使用相同 seed；最终如实聚合，不能用单次结果冒充多 seed/20 次均值。
+- 先用 `seed10` 跑通和验收；稳定后为所有正式排名方法补充同一 20 次多 seed 列表。每个 seed 内训练、方法采样和评价索引使用相同 seed；最终如实聚合，记录未收敛剔除次数与判据，不能用单次结果冒充 20 次均值。
 - GT 只用于离线评价、仿射对齐和绘图，禁止进入输入、采样、图、权重、loss、target、checkpoint 选择或推理规则。
 
 Full/NLoS × Train/Test 是此前另一套泛化实验协议，不是当前 Benchmark 的默认强制要求。只有后续明确任务或具体论文需要时才单独立项，不能再用它阻塞当前 Benchmark。

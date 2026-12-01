@@ -2,14 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 
 import numpy as np
 
 
-DEFAULT_DATA1 = (
-    Path(__file__).resolve().parent
-    / "datasets"
-    / "adp_old_shard4"
+_REPO_ROOT = Path(__file__).resolve().parent
+_DEFAULT_REV2 = _REPO_ROOT / "datasets" / "dichasus_rev2_shard4"
+_DEFAULT_REV1 = _REPO_ROOT / "datasets" / "adp_old_shard4"
+DEFAULT_DATA1 = Path(
+    os.environ.get(
+        "DICHASUS_NPY_DIR",
+        str(_DEFAULT_REV2 if _DEFAULT_REV2.exists() else _DEFAULT_REV1),
+    )
 )
 
 

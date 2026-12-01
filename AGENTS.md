@@ -3,7 +3,7 @@
 ## 1. 当前目标与来源顺序
 
 - 当前主线只有两项：在导师 Benchmark 上提高分数；在最强可复现方法上提出并验证`本文方法`。
-- 数据统一采用 DICHASUS cf02–04 的 rev1 / old / DaRUS version 2.0。
+- 数据统一采用 **DICHASUS cf02–04 的 `rev2`（DaRUS version 3.0）**（2026-12-01 按导师最新要求从 `rev1` 切换至 `rev2`）。
 - 当前细节依次读取：
   1. `docs/research/Research_Context.md`
   2. `docs/research/research_state.md`
@@ -15,8 +15,8 @@
 
 ## 2. 固定 Benchmark 协议
 
-- 原始数据：`D:\Download\dichasus`。
-- 拼接顺序：cf02→cf03→cf04；全局四取一；`N=20,997`。
+- 原始数据：DICHASUS `cf02–04` `rev2`（通过环境变量 `DICHASUS_DATASET_DIR` 指定，默认 `D:\Download\dichasus`），统一预处理入口为 `preprocess_rev2_shard.py`（含官方 `rev2` 全局 STO 相位斜率归一化），输出目录由 `DICHASUS_NPY_DIR` 指定（默认 `datasets/dichasus_rev2_shard4`）。
+- 拼接顺序：cf02→cf03→cf04；全局四取一；`N=20,851`。
 - 原图指标：KS、CT、TW；采用导师协议。对每个 seed，使用 `np.random.default_rng(seed).integers(0, N, size=N//10, dtype=np.int64)`有放回抽取评价节点，CT/TW 使用 104 近邻。同一 seed 下所有方法必须共用同一个 `metric_subset_seed<seed>.npy`。
 - 仿射距离：在相同全部节点上分别拟合和评价，输出 Mean、DRMS、Median、P90、P95、Max，单位米。
 - 使用 `common_metrics.chart_metrics`、`common_metrics.localization_error_summary`和`run_adp_siamese.plot_chart`，不得另写近似版本。
@@ -51,13 +51,10 @@
 
 ## 4. 已完成与当前任务
 
-- 已完成项不会因新会话或上下文压缩而无理由重跑。
-- 阶段一中`ADP孪生图谱`和`ChronoChart`只做 seed10 统一指标复算，不重新训练或覆盖原结果；这不替代未来阶段五的统一多随机种子计划。
-- 总任务：`docs/tasks/Benchmark_rev1_geodesic_completion_2026-11-30.md`，保存阶段一至阶段五的完整任务，不直接执行。
-- 当前 active task：`docs/tasks/Benchmark_rev1_P0_protocol_and_saved_embedding_revaluation_2026-11-30.md`。
-- 阶段零代码整理已完成并push到GitHub。当前阶段一只复算两份保存结果的seed10指标和图谱，不训练、不比较排名。
-- `N2D-CC`、`即时三元组图谱`、`核心记忆流式图谱`、`双记忆流式图谱`和`本文方法`不在当前任务范围。
-- 多随机种子/20次重复实验记录为 `TODO-BENCH-MULTISEED-001`，不属于当前阶段一；后续启动时所有正式排名方法必须使用同一随机种子列表并逐随机种子共用评价索引。
+- 2026-12-01 起主线分支已切换为 `benchmark-rev2`（保留原 `codex/benchmark-rev1` 分支不动）。
+- 历史 `rev1`（`N=20,997`）在 `results/benchmark_rev1/` 下的产物仅作历史参考，不混入 `rev2` 正式排名。
+- 总任务：`docs/tasks/Benchmark_rev2_progress_2026-12-01.md`（覆盖 7 个基线与 `本文方法` 的 `rev2` 推进路线）。
+- 当前阶段：在 Colab / GPU 上拉取 `rev2` 数据、运行 `preprocess_rev2_shard.py` 验证 `20,851` 点，并跑通 `完整测地损失` 与 `ChronoChart` 单种子验证；稳定后再启动 `TODO-BENCH-MULTISEED-001`（20 次重复均值）。
 
 ## 5. 质量与交付
 
