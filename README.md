@@ -1,13 +1,15 @@
 # Channel Charting Benchmark
 
-本仓库用于在统一 DICHASUS rev1 协议下复现导师 Benchmark 方法、完成公平评价，并在基线稳定后研究`本文方法`。
+本仓库用于在统一 DICHASUS rev2 协议下复现导师 Benchmark 方法、完成公平评价，并在基线稳定后研究`本文方法`。
 
 ## 当前数据
 
-- 原始数据：DICHASUS cf02、cf03、cf04，rev1 / old / DaRUS version 2.0。
-- 默认本地目录：`D:\Download\dichasus`。
-- 预处理入口：`preprocess_adp_old_shard.py`。
-- 拼接和抽样：cf02→cf03→cf04，全局四取一，`N=20,997`。
+- rev1数据：DICHASUS cf02、cf03、cf04，rev1 / old / DaRUS version 2.0。
+- rev2数据：rev2_data
+- 默认rev1原始数据Windows目录：`D:\Download\dichasus`。
+- rev1数据预处理入口：`scripts/preprocess_adp_old_shard.py`。
+- rev1数据拼接和抽样：cf02→cf03→cf04，全局四取一，`N=20,997`。
+- rev2数据拼接和抽样：cf02→cf03→cf04，全局四取一，`N=20,851`。
 
 ## 代码入口
 
@@ -22,4 +24,4 @@
 
 先完成代码整理并推送 GitHub；随后按 `docs/research/research_state.md`指向的执行文档开展实验。
 
-原始数据、checkpoint、TensorBoard 日志和大型缓存不进入 Git。
+checkpoint、TensorBoard 日志和大型缓存不进入 Git。
