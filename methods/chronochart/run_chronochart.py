@@ -22,8 +22,8 @@ for p in (str(REPO_ROOT), str(CHRONO_ROOT), str(CHRONO_SRC)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from common_dichasus import load_rev2_dataset, resolve_rev2_dir  # noqa: E402
-from common_metrics import evaluate_and_save, write_json  # noqa: E402
+from common_dichasus import load_rev2_dataset, resolve_rev2_dir  # pyright: ignore[reportImplicitRelativeImport]
+from common_metrics import evaluate_and_save, write_json  # pyright: ignore[reportImplicitRelativeImport]
 
 
 def predict_all_embeddings(model, csi_by_array: np.ndarray, device, batch_size: int = 512) -> np.ndarray:
@@ -79,9 +79,9 @@ def main() -> None:
     from lightning import Trainer
     from lightning.pytorch import seed_everything
     from lightning.pytorch.callbacks import LearningRateMonitor, ModelCheckpoint
-    from src.localization.config.paths import PathConfig
-    from src.localization.config.presets import config_dichasus
-    from src.localization.training.trainer import TripletLearningModule
+    from src.localization.config.paths import PathConfig  # pyright: ignore[reportImplicitRelativeImport]
+    from src.localization.config.presets import config_dichasus  # pyright: ignore[reportImplicitRelativeImport]
+    from src.localization.training.trainer import TripletLearningModule  # pyright: ignore[reportImplicitRelativeImport]
 
     if not torch.cuda.is_available():
         raise RuntimeError(
