@@ -6,6 +6,9 @@ __pycache__/
 
 datasets/
 data/
+!methods/chronochart/src/localization/data/
+!methods/chronochart/src/localization/data/**/*.py
+!methods/chronochart/src/localization/data/**/*.xml
 lightning_logs/
 *.ckpt
 *.pt
